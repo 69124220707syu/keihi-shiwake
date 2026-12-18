@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>経費かんたん仕分け</title>
+<meta name="description" content="スマホでレシートを撮るだけで経費を仕分けし、弥生会計向けCSVを作るアプリ">
+<meta name="theme-color" content="#e3120b">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="経費仕分け">
+<link rel="stylesheet" href="style.css">
+<script src="config.js"></script>
+<script src="vendor/encoding.min.js" defer></script>
+<script src="vendor/jszip.min.js" defer></script>
+<script src="app.js" defer></script>
+</head>
+<body>
+<header><h1>経費かんたん仕分け</h1><p>撮るだけで、日付・金額・科目をAIが下書きします</p></header>
+<main>
+
+<!-- 撮る -->
+<section id="v-add">
+  <div id="pick">
+    <h2>レシートを取り込む</h2>
+    <label class="btn big main" for="f-cam" style="background:var(--red);border-color:var(--red);color:#fff">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 8h4l2-3h6l2 3h4v12H3z"/><circle cx="12" cy="13" r="4"/></svg>
+      <span>カメラで撮る<small>レシート・領収書をその場で撮影</small></span>
+    </label>
+    <input id="f-cam" type="file" accept="image/*" capture="environment" class="hide">
+    <label class="btn big" for="f-lib">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m3 16 5-5 4 4 3-3 6 6"/><circle cx="16" cy="9" r="1.6"/></svg>
+      <span>写真・スクショから選ぶ<small>ネット購入の明細画面なども（複数OK）</small></span>
+    </label>
+    <input id="f-lib" type="file" accept="image/*" multiple class="hide">
+    <div class="panel note">
+      <b>きれいに撮るコツ</b>：明るい場所で、レシート全体が入るように真上から。長いレシートは2枚に分けてもOKです。<br>
+      受け取ったら<b>1週間以内</b>に取り込むのが目安です（電子帳簿保存法の「速やかに入力」ルール）。
+    </div>
+    <p id="today" class="note"></p>
+    <div id="backup-warn" class="msg err hide"></div>
+  </div>
+
+  <form id="form" class="hide" autocomplete="off">
+    <h2 id="form-title">内容を確認して保存</h2>
+    <p id="queue" class="note"></p>
+    <img id="pv" class="preview" alt="取り込んだレシート">
+    <div id="ai" class="status hide"><div class="spin"></div><span id="ai-t">読み取り中…</span></div>
+    <div id="ai-msg"></div>
+
+    <label>どの事業の支払い？</label>
+    <div class="seg" id="seg-biz"></div>
+    <div class="row">
+      <div><label for="i-date">日付</label><input id="i-date" type="date" required></div>
+      <div><label for="i-amt">金額（税込・円）</label><input id="i-amt" type="number" inputmode="numeric" min="0" step="1" required></div>
+    </div>
+    <label for="i-vendor">支払先（お店・会社名）</label>
+    <input id="i-vendor" required>
+    <label for="i-acc">勘定科目</label>
+    <select id="i-acc"></select>
+    <label for="i-pay">支払方法</label>
+    <select id="i-pay"></select>
+    <label for="i-memo">何に使った？（摘要）</label>
+    <input id="i-memo" placeholder="例：〇〇アパート 給湯器修理">
+    <details>
+      <summary>くわしい項目（インボイス・軽減税率）</summary>
+      <div class="row">
+        <div><label for="i-amt8">うち8%対象（円）</label><input id="i-amt8" type="number" inputmode="numeric" min="0" step="1"></div>
+        <div><label for="i-inv">登録番号（T+13桁）</label><input id="i-inv" placeholder="T1234567890123"></div>
+      </div>
+      <label for="i-prop">物件・現場名（任意）</label>
+      <input id="i-prop" placeholder="例：〇〇ハイツ／△△様 車両">
+    </details>
+    <div class="actions">
+      <button class="main" type="submit" id="b-save">この内容で保存</button>
+      <button type="button" id="b-skip" class="hide">この画像はとばす</button>
+      <button type="button" id="b-cancel">やめる</button>
+    </div>
+  </form>
+</section>
+
+<!-- 一覧 -->
+<section id="v-list" class="hide">
+  <h2>保存した経費</h2>
+  <div class="row">
+    <div><label for="q-from">いつから</label><input id="q-from" type="date"></div>
+    <div><label for="q-to">いつまで</label><input id="q-to" type="date"></div>
+  </div>
+  <label for="q-text">支払先・メモで探す</label>
+  <input id="q-text" type="search" placeholder="例：ホームセンター">
+  <details>
+    <summary>金額や事業でしぼる</summary>
+    <div class="row">
+      <div><label for="q-min">金額（以上）</label><input id="q-min" type="number" inputmode="numeric"></div>
+      <div><label for="q-max">金額（以下）</label><input id="q-max" type="number" inputmode="numeric"></div>
+    </div>
+    <label for="q-biz">事業</label>
+    <select id="q-biz"></select>
+    <label style="display:flex;gap:10px;align-items:center;font-weight:400"><input id="q-del" type="checkbox" style="width:24px;min-height:24px"> 削除したものも表示</label>
+  </details>
+  <p id="l-count" class="note"></p>
+  <ul class="list" id="list"></ul>
+</section>
+
+<!-- 集計・出力 -->
+<section id="v-sum" class="hide">
+  <h2 id="s-title">集計と弥生への出力</h2>
+  <div class="row">
+    <div><label for="s-year">年</label><select id="s-year"></select></div>
+    <div><label for="s-mon">月</label><select id="s-mon"><option value="">1年分</option></select></div>
+  </div>
+  <div class="kpi" id="kpi"></div>
+  <div id="s-tables"></div>
+  <h3>弥生に取り込むファイル</h3>
+  <div class="actions">
+    <div id="x-btns" class="actions" style="margin:0"></div>
+    <button id="x-all">全件の一覧CSV（保存・確認用）</button>
+  </div>
+  <div id="x-msg"></div>
+  <div class="panel">
+    <b>弥生への取り込み方（パソコンで）</b>
+    <ol class="steps">
+      <li>個人の事業は「やよいの青色申告 オンライン」、法人は「弥生会計 オンライン」を開く</li>
+      <li>メニュー「高度な機能」→「弥生データのインポート」</li>
+      <li>作ったCSVを選んで取り込む</li>
+    </ol>
+    <p class="note">同じファイルを2回取り込むと仕訳が二重になります。初回は1か月分だけで試し、科目や税区分が正しく入るか確認してください。プライベートの分は出力されません。</p>
+  </div>
+</section>
+
+<!-- 設定 -->
+<section id="v-set" class="hide">
+  <div id="welcome" class="panel hide"><b>はじめに、あなたの事業を登録してください。</b><br><span class="note">事業ごとに経費を分けて、弥生用のファイルも別々に作ります。</span></div>
+  <h2>あなたの事業</h2>
+  <div id="c-bizs"></div>
+  <button id="c-add" style="width:100%">＋ 事業を追加する</button>
+  <button class="main" id="c-save" style="width:100%;margin-top:12px">設定を保存</button>
+  <div id="c-msg"></div>
+  <div class="panel">
+    <b>種類の選び方</b>
+    <p class="note"><b>不動産（個人）</b>：アパート・貸家・駐車場などの家賃収入。確定申告の「不動産所得」。<br>
+    <b>事業（個人）</b>：個人事業主のお店・工場など。確定申告の「事業所得」。<br>
+    <b>法人（会社）</b>：株式会社・合同会社など。確定申告ではなく会社の決算・法人税申告で使います。帳簿は個人と分けてください。</p>
+  </div>
+  <h2 style="margin-top:28px">AI読み取り</h2>
+  <p class="note">提供者から「合言葉」をもらった方は入れてください。入れない場合は、スマホの中だけで文字を読む「簡易読み取り」になります（無料・精度は低め）。</p>
+  <label for="c-aiurl">読み取りサーバーのURL</label>
+  <input id="c-aiurl" type="url" inputmode="url" placeholder="https://〜.workers.dev">
+  <label for="c-aicode">合言葉</label>
+  <input id="c-aicode" type="password" autocomplete="off">
+  <button id="c-aisave" style="width:100%;margin-top:12px">AIの設定を保存</button>
+  <div id="c-aimsg"></div>
+
+  <h2 style="margin-top:28px">バックアップ</h2>
+  <div class="panel">
+    <b>データはこのスマホの中だけに保存されています。</b>
+    <p class="note">スマホの紛失・故障・機種変更、ブラウザの履歴やデータの削除で消えてしまいます。<b>月に1回はバックアップ</b>を作り、Googleドライブ・iCloud・LINEの「Keepメモ」など、スマホの外に保存してください。</p>
+    <p id="c-last" class="note"></p>
+  </div>
+  <div class="actions">
+    <button class="main" id="c-backup">バックアップを作る（画像つき）</button>
+    <label class="btn" for="c-restore" style="display:flex;align-items:center;justify-content:center">バックアップから戻す</label>
+    <input id="c-restore" type="file" accept=".zip,application/zip" class="hide">
+  </div>
+  <div id="c-bmsg"></div>
+
+  <div class="panel">
+    <b>ホーム画面に追加すると、アプリのように使えます</b>
+    <p class="note"><b>iPhone</b>：Safariで開き、下の共有ボタン（□に↑）→「ホーム画面に追加」<br>
+    <b>Android</b>：Chromeで開き、右上の︙→「ホーム画面に追加」または「アプリをインストール」</p>
+  </div>
+  <div class="panel">
+    <b>データの保管について</b>
+    <p class="note">入力内容と画像はこのスマホの中にだけ保存され、提供者を含め他の人は見られません。AI読み取りを使うときだけ、画像が読み取りサーバー経由でAI（Anthropic社のClaude）に送られ、結果が返ってきます。修正・削除しても前の内容は履歴として残ります（税務調査で「いつ何を直したか」を示すため）。</p>
+    <p class="note">紙のレシートは、税理士と相談して方針が決まるまで<b>捨てずに年ごとの封筒で7年間保管</b>してください（法人は原則7年、欠損金がある年は10年）。</p>
+  </div>
+  <p id="c-usage" class="note"></p>
+</section>
+
+</main>
+
+<nav>
+  <button data-v="add" aria-current="page"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 8h4l2-3h6l2 3h4v12H3z"/><circle cx="12" cy="13" r="4"/></svg>撮る</button>
+  <button data-v="list"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 6h13M8 12h13M8 18h13M3 6h1M3 12h1M3 18h1"/></svg>一覧</button>
+  <button data-v="sum"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>集計・出力</button>
+  <button data-v="set"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2"/></svg>設定</button>
+</nav>
+
+<dialog id="dlg"><div class="in">
+  <h2 id="d-title">経費の詳細</h2>
+  <img id="d-img" class="preview" alt="レシート画像">
+  <div id="d-body"></div>
+  <div class="actions">
+    <button class="main" id="d-save">修正を保存</button>
+    <button id="d-dl">画像をこの端末に保存</button>
+    <button id="d-del">この経費を削除</button>
+    <button id="d-close">閉じる</button>
+  </div>
+  <div id="d-msg"></div>
+  <h3>変更の履歴</h3>
+  <ul class="hist" id="d-hist"></ul>
+</div></dialog>
+
+</body>
+</html>

@@ -1,0 +1,8 @@
+name = "keihi-reader"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+
+[vars]
+# アプリの公開URL（GitHub Pages）。最後の / は付けない。
+ALLOWED_ORIGIN = "https://YOUR-GITHUB-NAME.github.io"
+MODEL = "claude-opus-5-5"
